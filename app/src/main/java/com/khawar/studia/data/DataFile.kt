@@ -32,7 +32,8 @@ object DataFile {
         val data = runCatching { json.decodeFromJsonElement(AppData.serializer(), obj) }.getOrNull()
             ?: return Result.Bad("That Studia file is damaged and can’t be read.")
         validate(data)?.let { return Result.Bad(it) }
-        return Result.Ok(data)
+        return runCatching { Result.Ok(StudyPlan.normalize(data)) }
+            .getOrElse { Result.Bad("That file has an invalid study plan.") }
     }
 
     /** A user-facing reason the data can't be used, or null when it's fine. */
@@ -60,6 +61,8 @@ object DataFile {
             if (r.subjectId !in subjects || r.minutes !in 1..MAX_SESSION_MINUTES || r.extra < 0)
                 return "That file has a broken running session."
         }
+        if (runCatching { StudyPlan.normalize(d) }.isFailure)
+            return "That file has an invalid study plan."
         return null
     }
 

@@ -28,6 +28,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import com.khawar.studia.AppViewModel
 import com.khawar.studia.Sheet
 import com.khawar.studia.data.AppData
+import com.khawar.studia.data.StudyPlan
 import com.khawar.studia.data.Calc
 import com.khawar.studia.data.Status
 import com.khawar.studia.data.Subject
@@ -104,7 +107,7 @@ fun SubjectsScreen(vm: AppViewModel, data: AppData) {
 /** The next few exams, soonest first. */
 @Composable
 private fun UpcomingExams(vm: AppViewModel, data: AppData) {
-    val today = LocalDate.now(vm.zone)
+    val today = studyToday(vm)
     val upcoming = data.subjects.mapNotNull { s -> Calc.daysTo(s.exam, today)?.takeIf { it >= 0 }?.let { s to it } }
         .sortedBy { it.second }.take(3)
     if (upcoming.isEmpty()) return
@@ -125,7 +128,7 @@ private fun UpcomingExams(vm: AppViewModel, data: AppData) {
 private fun SubjectCard(vm: AppViewModel, data: AppData, s: Subject) {
     val c = Calc.counts(s)
     val pct = if (c.total > 0) c.done * 100 / c.total else 0
-    val days = Calc.daysTo(s.exam, LocalDate.now(vm.zone))
+    val days = Calc.daysTo(s.exam, studyToday(vm))
     Panel(onClick = { vm.openSubject(s.id) }, gap = 14.dp) {
         Row(verticalAlignment = Alignment.Top) {
             T(s.name, 18.sp, FontWeight.ExtraBold, modifier = Modifier.weight(1f).padding(end = 12.dp))
@@ -172,7 +175,7 @@ private fun Fact(bold: String, rest: String, prefix: String = "") {
 @Composable
 private fun GanttCard(vm: AppViewModel, data: AppData) {
     val c = S.c
-    val g = Calc.gantt(data, LocalDate.now(vm.zone), vm.zone) ?: return
+    val g = Calc.gantt(data, studyToday(vm), vm.zone) ?: return
     Panel(gap = 14.dp) {
         // Collapsed by default: a one-line summary you can tap to expand
         Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).press { vm.timelineOpen = !vm.timelineOpen }, verticalAlignment = Alignment.CenterVertically) {
@@ -272,7 +275,7 @@ private fun SubjectDetail(vm: AppViewModel, data: AppData, s: Subject) {
     val c = S.c
     val counts = Calc.counts(s)
     val minutes = Calc.subjectMinutes(data, s.id)
-    val today = LocalDate.now(vm.zone)
+    val today = studyToday(vm)
     val days = Calc.daysTo(s.exam, today)
     val pace = Calc.pace(s, minutes, today)
     val week = data.sessions.filter { it.subjectId == s.id }.sumOf { Calc.minutesIn(it, today.minusDays(6), today.plusDays(1), vm.zone) }
@@ -294,7 +297,8 @@ private fun SubjectDetail(vm: AppViewModel, data: AppData, s: Subject) {
                 PixelText(Calc.hrs(minutes), 64.dp)
                 Column(Modifier.padding(start = 10.dp, bottom = 4.dp)) {
                     Lbl("Hours studied")
-                    Muted(if (s.targetHours > 0) "${Calc.hrs(minutes)} / ${s.targetHours} h target" else "No hours target set")
+                    Muted(if (s.topics.isNotEmpty() || StudyPlan.target(s) > 0) "${Calc.fmt(minutes - s.unassignedLoggedMinutes)} / ${Calc.fmt(StudyPlan.target(s))} target" else "No hours target set")
+        if (s.unassignedLoggedMinutes > 0) Muted("${Calc.fmt(s.unassignedLoggedMinutes)} unassigned study time (outside topic plan)")
                 }
             }
             Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -328,7 +332,7 @@ private fun SubjectDetail(vm: AppViewModel, data: AppData, s: Subject) {
         }
         SectionRow("Add topic") { Pill(onClick = { vm.sheet = Sheet.Bulk }) { T("Paste a list", 12.sp, FontWeight.Bold) } }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val add = { vm.addTopics(s.id, listOf(newTopic)); newTopic = "" }
+            val add = { if (vm.addTopics(s.id, listOf(newTopic))) newTopic = "" }
             Field(newTopic, { newTopic = it }, "e.g. Thermodynamics", Modifier.weight(1f), onDone = add)
             PlusButton("Add topic", onClick = add)
         }
@@ -371,7 +375,7 @@ private fun TopicRow(vm: AppViewModel, data: AppData, t: Topic) {
             T(t.title, 14.5.sp, FontWeight.Bold, if (done) c.ink2 else c.ink, decoration = if (done) TextDecoration.LineThrough else null)
             Muted(buildString {
                 append(if (minutes > 0) "${Calc.fmt(minutes)} studied" else "Not started")
-                if (t.estHours > 0) append(" · est. ${t.estHours} h")
+                append(" · plan ${Calc.fmt(StudyPlan.topic(t))}")
             }, size = 12.sp)
         }
         // Status picker: tap to choose To do / In progress / Done
@@ -419,4 +423,13 @@ fun StatusMeter(status: Status) {
             Box(Modifier.size(10.dp).background(col, RoundedCornerShape(2.dp)))
         }
     }
+}
+
+@Composable
+private fun studyToday(vm: AppViewModel): LocalDate {
+    var date by remember { mutableStateOf(LocalDate.now(vm.zone)) }
+    LaunchedEffect(vm) {
+        while (true) { date = LocalDate.now(vm.zone); delay(30_000L) }
+    }
+    return date
 }

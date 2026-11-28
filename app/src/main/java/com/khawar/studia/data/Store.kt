@@ -97,7 +97,7 @@ class Store(
             loaded = (readFile(tmpFile) as? DataFile.Result.Ok)?.data
                 ?: (readFile(prevFile) as? DataFile.Result.Ok)?.data
         }
-        _state = MutableStateFlow(loaded ?: seed())
+        _state = MutableStateFlow(StudyPlan.normalize(loaded ?: seed()))
         state = _state.asStateFlow()
         if (loaded == null || _problem.value != null) schedule()
     }
@@ -105,7 +105,7 @@ class Store(
     val value: AppData get() = _state.value
 
     fun update(f: (AppData) -> AppData) {
-        _state.update { f(it).copy(savedAt = System.currentTimeMillis()) }
+        _state.update { StudyPlan.normalize(f(it)).copy(savedAt = System.currentTimeMillis()) }
         schedule()
     }
 
@@ -131,7 +131,7 @@ class Store(
     /** Put back the data from the last backup. */
     fun restoreBackup(): Boolean {
         val b = _backup.value ?: return false
-        _state.value = b.data.copy(savedAt = System.currentTimeMillis())
+        _state.value = StudyPlan.normalize(b.data).copy(savedAt = System.currentTimeMillis())
         runCatching { backupFile.delete() }
         _backup.value = null
         schedule()

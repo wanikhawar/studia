@@ -47,8 +47,8 @@ class CalcTest {
         val s = Subject("s", "Physics", topics = listOf(Topic("a", "A", Status.DONE), Topic("b", "B")))
         assertNull(Calc.pace(s, 120, today))
         val withExam = s.copy(exam = today.plusDays(10).toString())
-        // 1 done topic took 120 min, 1 left, 10 days -> 12 min/day = 0.2 h/day
-        assertEquals(0.2, Calc.pace(withExam, 120, today)!!, 1e-9)
+        // One unfinished default three-hour budget over ten days: planned 0.3 h/day.
+        assertEquals(0.3, Calc.pace(withExam, 120, today)!!, 1e-9)
     }
 
     @Test fun monthRangeHasEveryDayAndFindsToday() {

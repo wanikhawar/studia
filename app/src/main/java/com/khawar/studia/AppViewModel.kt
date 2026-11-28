@@ -17,6 +17,7 @@ import com.khawar.studia.data.Sample
 import com.khawar.studia.data.Session
 import com.khawar.studia.data.Settings
 import com.khawar.studia.data.Status
+import com.khawar.studia.data.StudyPlan
 import com.khawar.studia.data.Store
 import com.khawar.studia.data.Subject
 import com.khawar.studia.data.Topic
@@ -278,33 +279,45 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- subjects and topics ----------
 
-    fun updateSubject(id: String, name: String, exam: LocalDate?, targetHours: Int) {
-        store.update { d ->
-            d.copy(subjects = d.subjects.map {
-                if (it.id == id) it.copy(name = name.trim(), exam = exam?.toString(), targetHours = targetHours.coerceAtLeast(0)) else it
-            })
-        }
-        sheet = null
+    fun updateSubject(id: String, name: String, exam: LocalDate?, targetMinutes: Int) {
+        try {
+            store.update { d ->
+                d.copy(subjects = d.subjects.map { s ->
+                    if (s.id != id) s else {
+                        val edited = s.copy(name = name.trim(), exam = exam?.toString())
+                        if (targetMinutes == StudyPlan.target(s)) edited else StudyPlan.setTarget(edited, targetMinutes)
+                    }
+                })
+            }
+            sheet = null
+        } catch (e: IllegalArgumentException) { message = e.message ?: "Invalid study time" }
     }
-
-    fun addSubject(name: String, exam: LocalDate?, targetHours: Int) {
-        val s = Subject(newId(), name.trim(), exam?.toString(), targetHours.coerceAtLeast(0), System.currentTimeMillis())
+    fun addSubject(name: String, exam: LocalDate?, targetMinutes: Int) {
+        val s = StudyPlan.setTarget(Subject(newId(), name.trim(), exam?.toString(), created = System.currentTimeMillis()), targetMinutes)
         store.update { it.copy(subjects = it.subjects + s) }
         sheet = null
         tab = Tab.SUBJECTS
         subjectId = s.id
     }
-
-    fun addTopics(subjectId: String, titles: List<String>) {
+    fun addTopics(subjectId: String, titles: List<String>): Boolean {
         val clean = titles.map { it.trim() }.filter { it.isNotEmpty() }
-        if (clean.isEmpty()) return
-        store.update { d ->
-            d.copy(subjects = d.subjects.map { s ->
-                if (s.id == subjectId) s.copy(topics = s.topics + clean.map { Topic(newId(), it) }) else s
-            })
-        }
+        if (clean.isEmpty()) return false
+        val topics = clean.map { Topic(newId(), it) }
+        return try {
+            store.update { d -> d.copy(subjects = d.subjects.map { s ->
+                if (s.id == subjectId) StudyPlan.add(s, topics) else s
+            }) }
+            true
+        } catch (e: IllegalArgumentException) { message = e.message ?: "Invalid study time"; false }
     }
-
+    fun editTopicTime(topicId: String, minutes: Int): Boolean {
+        return try {
+            store.update { d -> d.copy(subjects = d.subjects.map { s ->
+                if (s.topics.any { it.id == topicId }) StudyPlan.editTopic(s, topicId, minutes) else s
+            }) }
+            true
+        } catch (e: IllegalArgumentException) { message = e.message ?: "Invalid study time"; false }
+    }
     fun cycle(topicId: String) = store.update { d ->
         d.mapTopic(topicId) {
             it.copy(status = when (it.status) { Status.TODO -> Status.DOING; Status.DOING -> Status.DONE; Status.DONE -> Status.TODO })
@@ -321,8 +334,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteTopic(topicId: String) {
         store.update { d ->
             d.copy(
-                subjects = d.subjects.map { s -> s.copy(topics = s.topics.filter { it.id != topicId }) },
+                subjects = d.subjects.map { s -> StudyPlan.deleteTopic(s, topicId) },
                 sessions = d.sessions.map { if (it.topicId == topicId) it.copy(topicId = null) else it },
+                run = d.run?.let { if (it.topicId == topicId) it.copy(topicId = null) else it },
             )
         }
         sheet = null

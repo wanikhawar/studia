@@ -88,21 +88,9 @@ object Calc {
     fun subjectMinutes(data: AppData, id: String) = data.sessions.filter { it.subjectId == id }.sumOf { it.minutes }
     fun topicMinutes(data: AppData, id: String) = data.sessions.filter { it.topicId == id }.sumOf { it.minutes }
 
-    /**
-     * Hours per day needed to finish before the exam, at the pace so far
-     * (minutes spent per finished topic; an in-progress topic counts as half).
-     */
-    fun pace(s: Subject, minutes: Int, today: LocalDate): Double? {
-        val c = counts(s)
-        val days = daysTo(s.exam, today) ?: return null
-        if (days <= 0 || c.total == 0) return null
-        val left = c.todo + c.doing * .5
-        if (left == 0.0) return 0.0
-        val doneUnits = c.done + c.doing * .5
-        val perTopic = if (doneUnits > 0) minutes / doneUnits else 180.0
-        return left * perTopic / days / 60
-    }
-
+    /** Planned unfinished-topic hours per remaining calendar day. */
+    @Suppress("UNUSED_PARAMETER")
+    fun pace(s: Subject, minutes: Int, today: LocalDate): Double? = StudyPlan.pace(s, today)
     fun fmt(minutes: Number): String {
         val m = minutes.toDouble().roundToInt()
         if (m < 60) return "${m}m"
@@ -221,13 +209,12 @@ object Calc {
                 end = exam
             } else {
                 estimated = true
-                val left = c.todo + c.doing * .5
-                val doneUnits = c.done + c.doing * .5
-                val perTopic = if (doneUnits > 0) mine.sumOf { it.minutes } / doneUnits else 180.0
+                val plan = StudyPlan.normalize(s)
+                val left = StudyPlan.remaining(plan).toDouble()
                 val rate = mine.filter { !day(it.start, zone).isBefore(since) }.sumOf { it.minutes } / 14.0
                 end = when {
                     left == 0.0 -> today
-                    rate > 0 -> today.plusDays(ceil(left * perTopic / rate).toLong())
+                    rate > 0 -> today.plusDays(ceil(left / rate).toLong())
                     else -> today.plusDays(60)
                 }
                 end = minOf(end, today.plusDays(365))

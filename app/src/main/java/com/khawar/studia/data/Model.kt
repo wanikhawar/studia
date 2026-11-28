@@ -11,7 +11,9 @@ data class Topic(
     val id: String,
     val title: String,
     val status: Status = Status.TODO,
-    val estHours: Int = 0,
+    val estHours: Int = 0, // legacy whole-hour mirror
+    val planMinutes: Int? = null,
+    val loggedMinutes: Int = 0,
 )
 
 @Serializable
@@ -23,6 +25,9 @@ data class Subject(
     val targetHours: Int = 0,
     val created: Long = 0,
     val topics: List<Topic> = emptyList(),
+    val planMinutes: Int? = null,
+    val fixedTarget: Boolean? = null,
+    val unassignedLoggedMinutes: Int = 0,
 )
 
 @Serializable

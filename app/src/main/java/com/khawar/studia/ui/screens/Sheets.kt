@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import com.khawar.studia.AppViewModel
 import com.khawar.studia.Sheet
 import com.khawar.studia.data.AppData
+import com.khawar.studia.data.StudyPlan
 import com.khawar.studia.data.Calc
 import com.khawar.studia.data.Status
 import com.khawar.studia.ui.components.Btn
@@ -154,15 +155,19 @@ private fun DurationSheet(vm: AppViewModel, kind: com.khawar.studia.DurationKind
 @Composable
 private fun SubjectSheet(vm: AppViewModel, editing: com.khawar.studia.data.Subject?) {
     var name by remember { mutableStateOf(editing?.name ?: "") }
-    var target by remember { mutableStateOf(editing?.targetHours?.takeIf { it > 0 }?.toString() ?: "") }
+    var target by remember { mutableStateOf(editing?.let(StudyPlan::target)?.takeIf { it > 0 }?.let(StudyPlan::formatTime) ?: "") }
     var exam by remember { mutableStateOf(editing?.exam?.let(LocalDate::parse)) }
     var picking by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val submit = {
+        val minutes = if (target.isBlank()) 0 else StudyPlan.parseTime(target)
         when {
             name.isBlank() -> error = "Give the subject a name."
-            editing != null -> vm.updateSubject(editing.id, name, exam, target.toIntOrNull() ?: 0)
-            else -> vm.addSubject(name, exam, target.toIntOrNull() ?: 0)
+            minutes == null -> error = "Enter hours or H:MM, e.g. 30 or 30:15."
+            minutes < (editing?.let(StudyPlan::minimumTarget) ?: 0) -> error = "Target cannot be below logged time or minimum topic time."
+            editing != null && editing.topics.isNotEmpty() && editing.topics.all { it.status == Status.DONE } && minutes != StudyPlan.target(editing) -> error = "All topics are completed. Reopen or add a topic to change the target."
+            editing != null -> vm.updateSubject(editing.id, name, exam, minutes)
+            else -> vm.addSubject(name, exam, minutes)
         }
     }
 
@@ -177,8 +182,9 @@ private fun SubjectSheet(vm: AppViewModel, editing: com.khawar.studia.data.Subje
         }
     }
     if (exam != null) Btn("Remove exam date", Modifier.fillMaxWidth(), BtnKind.GHOST) { exam = null }
-    Lbl("Target hours (optional)")
-    Field(target, { v -> target = v.filter { it.isDigit() }.take(4) }, "e.g. 30", keyboard = KeyboardOptions(keyboardType = KeyboardType.Number))
+    Lbl(if (editing?.topics?.isNotEmpty() == true) "Target time (H:MM)" else "Target time (optional, H:MM)")
+    Field(target, { v -> target = v; error = "" }, "e.g. 30:00", keyboard = KeyboardOptions(keyboardType = KeyboardType.Text))
+    if (editing?.topics?.isNotEmpty() == true) Muted("Changing the target redistributes unfinished topics proportionally, respecting logged time.")
     if (error.isNotEmpty()) T(error, 12.5.sp, FontWeight.SemiBold, S.c.accent)
     Btn(if (editing != null) "Save changes" else "Add subject", Modifier.fillMaxWidth().padding(top = 4.dp), onClick = submit)
 
@@ -211,7 +217,7 @@ private fun BulkSheet(vm: AppViewModel, close: () -> Unit) {
         val lines = text.lines().map { it.replace(Regex("^\\s*([-*•]|\\d+[.)])\\s*"), "").trim() }.filter { it.isNotEmpty() }
         val sid = vm.subjectId
         if (lines.isEmpty() || sid == null) error = "Paste at least one topic, one per line."
-        else { vm.addTopics(sid, lines); close() }
+        else if (vm.addTopics(sid, lines)) close() else error = "Could not add topics. Check the study plan or try fewer topics."
     }
 }
 
@@ -220,11 +226,27 @@ private fun TopicSheet(vm: AppViewModel, data: AppData, topicId: String, close: 
     val (s, t) = data.topic(topicId) ?: return
     val h = LocalHaptics.current
     var title by remember(topicId) { mutableStateOf(t.title) }
+    var planned by remember(topicId, t.planMinutes) { mutableStateOf(StudyPlan.formatTime(StudyPlan.topic(t))) }
+    var timeError by remember(topicId) { mutableStateOf("") }
     var confirm by remember { mutableStateOf(false) }
     val sessions = data.sessions.filter { it.topicId == t.id }.sortedByDescending { it.start }
 
     Lbl(s.name)
     Field(title, { title = it; vm.rename(t.id, it) }, "Topic name", size = 17.sp, weight = FontWeight.ExtraBold)
+    Lbl("Topic time (H:MM)")
+    Muted("Logged: ${StudyPlan.formatTime(StudyPlan.logged(t))}")
+    if (t.status == com.khawar.studia.data.Status.DONE) {
+        Muted("Completed time: ${StudyPlan.formatTime(StudyPlan.topic(t))}. Reopen to edit.")
+    } else {
+    Field(planned, { planned = it; timeError = "" }, "e.g. 2:30", keyboard = KeyboardOptions(keyboardType = KeyboardType.Text))
+    if (timeError.isNotEmpty()) T(timeError, 12.5.sp, FontWeight.SemiBold, S.c.accent)
+    Btn("Save topic time", Modifier.fillMaxWidth()) {
+        val value = StudyPlan.parseTime(planned)
+        if (value == null || value <= 0 || value < StudyPlan.logged(t)) timeError = "Enter a positive time at least as large as logged time."
+        else if (vm.editTopicTime(t.id, value)) { planned = StudyPlan.formatTime(value); timeError = "" }
+    }
+    Muted("Changing topic time updates the subject target by the same amount. It cannot be below logged time.")
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         // Same words as the status picker on each topic row
         listOf(Status.TODO to "To do", Status.DOING to "In progress", Status.DONE to "Done").forEach { (st, label) ->
